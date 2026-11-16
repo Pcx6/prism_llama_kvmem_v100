@@ -909,5 +909,5 @@ KVMem 换页在四种精度下均无 hole/段错误。
 
 - 绝对准确：`q8_0/q8_0` 全注意力，256K Decode 约 34 tok/s，3/3 暗号，显存 14.2 GiB。
 - 高吞吐：16K 窗口 41.7 tok/s，但丢中间记忆；2K 窗口 52 tok/s，仅适合短记忆任务。
-- 生产默认改为 **256k profile**：`--kvmem-budget 8192 --kvmem-gen-reserve 4096`、q8_0/q8_0、无窗口。
+- 生产默认改为 **256k profile**：`--kvmem-budget 8192 --kvmem-gen-reserve 4096`、q8_0/q8_0、无窗口；经 14802 实测 250K prompt 261503 token，prefill 588.9、decode 34.2 t/s，三暗号全中，无错误。
 - 保留 `KV_PROFILE=fast`（window 2048，52 t/s）与 `KV_PROFILE=long`（池 40960，长输出）。
