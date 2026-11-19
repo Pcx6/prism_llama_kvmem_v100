@@ -159,7 +159,7 @@ python3 docs/kvmem-prism/scripts/verify_correctness.py --base http://127.0.0.1:1
 | 场景 | 合成夹具边界回归；14805 直连，非生产对话 |
 | prompt | 41,377 |
 | 输出 | 2,000（`ignore_eos`） |
-| 总 token | 43,376 |
+| 总 token | 43,376（服务端 n_tokens；prompt+输出=43,377，差 1 为末 token 计数约定） |
 | coverage gap / Context size / no target slot | 0 |
 | draft acceptance | 93.5%（合成文本偏高） |
 | decode | 68.2 tok/s（仅证明未中断，不是生产基准） |
