@@ -778,3 +778,48 @@ python3 docs/kvmem-prism/scripts/verify_correctness.py --base http://127.0.0.1:1
 但这不能把 100K 全部放进 16 GB：20K 仍是检索式工作集。模型本身是 IQ3_XXS（3-bit）+ q8_0 KV，社区对 Q6/Q8 的实测显示 100K-130K 开始退化、Q8 可稳定到 240K；因此长上下文仍有模型/量化因素，不能全部归因于框架。
 
 结论：**主因是 KVMem 的 resident budget 配得太小（6K），不是 40K 池全部可用；量化在 100K 附近会放大退化。**
+
+## 29. 远程 DSH 上下文压缩失败（2026-11-26）
+
+现象：远程 DSH 通过 API 接入 14802 后，长会话无法压缩。模型本身可以压缩：69K prompt 的压缩请求返回 200，190.7 s（prefill 441 t/s，decode 54.6 t/s），摘要完整保留开头的 `WIDGET_MAGIC=ZEBRA-42`。
+
+根因是 **DSH 侧把模型上下文当成 1M**：
+
+- DSH 的 pi-ai 自定义路由在未声明 `contextWindow` 时默认 **1,000,000**，输出上限默认 **128,000**。
+- llama-server 的 `/v1/models` 只把真实容量放在 `meta.n_ctx`（262144）；DSH 发现逻辑读取 `context_length` / `context_window` / `max_input_tokens` / `limit.context`，读不到 `meta.n_ctx`，于是回退到 1M。
+- 14802 代理日志出现多次 **2.5 MB 请求体**（约 60 万 token 量级），随后 client abort；而 `-c` 只有 262144，压缩请求本身必然溢出。
+
+服务端已修：
+
+- `/srv/harness_agent/trim_proxy.mjs` 的 `GET /v1/models` 现在补 `context_length`、`max_context_length`、`max_input_tokens`、`max_completion_tokens` / `max_output_tokens` / `max_tokens`，并记录每个请求的 body 大小、消息数、字符数、图片数、状态。
+- 14802 已重启，health 200；14803 llama-server 未重启。
+
+远程 DSH 需要配置（推荐值）：
+
+```yaml
+providers:
+  qwen-v100:
+    api: openai-completions
+    baseURL: http://<server>:14802/v1
+    apiKeyEnv: QWEN_API_KEY
+    timeoutMs: 900000          # 长 prefill 不要被 120s 默认超时切断
+    models:
+      - id: Qwen3.8-27B-GSQ-RCO-IQ3_XXS
+        contextWindow: 200000  # 不要填 1M；留 62K 给模板/工具/输出
+        maxTokens: 8192
+```
+
+压缩策略：
+
+```yaml
+- name: '@deepseek-ai/dsh-compaction-basic'
+  config:
+    thresholdRatio: 0.75
+    headroomTokens: 8192
+    maxTokens: 8192
+    retainRatio: 0.15
+```
+
+若界面没有 `contextWindow` / `maxTokens` 字段，至少要把模型删掉后重新从 `/v1/models` 拉取，让发现逻辑读到新的 `context_length`。否则 DSH 仍会按 1M 计算，继续发 600K token 的压缩请求。
+
+验证：再点一次 `/compact`，14802 日志应出现 `req_bytes` 约 0.1-0.3 MB、`status=200`；若仍是 2.5 MB，说明 DSH 还在用旧的 1M 路由配置。
